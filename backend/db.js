@@ -4,12 +4,15 @@
 
 import Database from 'better-sqlite3'
 import { fileURLToPath } from 'url'
-import { dirname, join } from 'path'
+import { dirname, join, isAbsolute, resolve } from 'path'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
 
-const DB_PATH = join(__dirname, 'toc_smartlab.db')
+const configuredDbPath = process.env.DB_PATH || './toc_smartlab.db'
+const DB_PATH = isAbsolute(configuredDbPath)
+  ? configuredDbPath
+  : resolve(__dirname, configuredDbPath)
 
 let db
 

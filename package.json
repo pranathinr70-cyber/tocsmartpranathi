@@ -2,25 +2,12 @@
   "name": "toc-smart-lab",
   "private": true,
   "version": "1.0.0",
-  "type": "module",
   "scripts": {
-    "dev": "vite",
-    "dev:server": "node server/server.js",
-    "dev:full": "node server/server.js & vite",
-    "build": "vite build",
-    "preview": "vite preview",
-    "start": "npm run build && node server/server.js",
-    "server": "node server/server.js"
-  },
-  "dependencies": {
-    "better-sqlite3": "^11.9.1",
-    "cors": "^2.8.5",
-    "express": "^4.21.2",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
-  },
-  "devDependencies": {
-    "@vitejs/plugin-react": "^4.3.1",
-    "vite": "^5.4.2"
+    "install:all": "npm --prefix frontend install && npm --prefix backend install",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend run start",
+    "start": "npm --prefix frontend run build && npm --prefix backend run start"
   }
 }

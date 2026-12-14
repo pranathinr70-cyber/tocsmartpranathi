@@ -2,7 +2,7 @@
 // All database operations go through these functions
 // Falls back gracefully if the backend is unreachable
 
-const API_BASE = '/api'
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api'
 
 // ── Generic fetch wrapper with error handling ─────────────────────────────
 

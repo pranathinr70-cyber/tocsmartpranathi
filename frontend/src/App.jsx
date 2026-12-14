@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import Navbar from './components/Navbar'
 import Home from './pages/Home'
 import AutomataSolver from './pages/AutomataSolver'
@@ -6,32 +6,32 @@ import DiagramChallenge from './pages/DiagramChallenge'
 import QuizArena from './pages/QuizArena'
 import ReverseAutomataLab from './pages/ReverseAutomataLab'
 import ProgressDashboard from './pages/ProgressDashboard'
-
-const PAGES = {
-  home: Home,
-  automata: AutomataSolver,
-  diagram: DiagramChallenge,
-  quiz: QuizArena,
-  reverse: ReverseAutomataLab,
-  progress: ProgressDashboard,
-}
+import { ROUTES, getRoutePath, getPageIdFromPath } from './routes'
 
 export default function App() {
-  const [currentPage, setCurrentPage] = useState('home')
+  const location = useLocation()
+  const routerNavigate = useNavigate()
+  const currentPage = getPageIdFromPath(location.pathname)
 
   const navigate = (page) => {
-    setCurrentPage(page)
+    routerNavigate(getRoutePath(page))
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-
-  const PageComponent = PAGES[currentPage] || Home
 
   return (
     <div className="app-root">
       <Navbar currentPage={currentPage} navigate={navigate} />
 
       <main className="app-main">
-        <PageComponent navigate={navigate} />
+        <Routes>
+          <Route path="/" element={<Home navigate={navigate} />} />
+          <Route path="/solver" element={<AutomataSolver navigate={navigate} />} />
+          <Route path="/challenge" element={<DiagramChallenge navigate={navigate} />} />
+          <Route path="/quiz" element={<QuizArena navigate={navigate} />} />
+          <Route path="/reverse-lab" element={<ReverseAutomataLab navigate={navigate} />} />
+          <Route path="/progress" element={<ProgressDashboard navigate={navigate} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </main>
 
       {/* Consistent Footer */}
@@ -46,17 +46,14 @@ export default function App() {
           </div>
 
           <div className="footer-nav">
-            <button onClick={() => navigate('home')} className="footer-link">Home</button>
-            <span className="footer-sep">|</span>
-            <button onClick={() => navigate('automata')} className="footer-link">Solver</button>
-            <span className="footer-sep">|</span>
-            <button onClick={() => navigate('diagram')} className="footer-link">Challenge</button>
-            <span className="footer-sep">|</span>
-            <button onClick={() => navigate('quiz')} className="footer-link">Quiz</button>
-            <span className="footer-sep">|</span>
-            <button onClick={() => navigate('reverse')} className="footer-link">Reverse Lab</button>
-            <span className="footer-sep">|</span>
-            <button onClick={() => navigate('progress')} className="footer-link">Progress</button>
+            {ROUTES.map((item, idx) => (
+              <span key={item.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 'inherit' }}>
+                <button onClick={() => navigate(item.id)} className="footer-link">
+                  {item.label}
+                </button>
+                {idx < ROUTES.length - 1 && <span className="footer-sep">|</span>}
+              </span>
+            ))}
           </div>
 
           <div className="footer-copy">

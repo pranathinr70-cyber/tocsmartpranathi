@@ -1,4 +1,4 @@
-import { solveCustomOrBankQuestion } from '../src/utils/customProblemSolver.js'
+import { solveCustomOrBankQuestion } from '../frontend/src/utils/customProblemSolver.js'
 
 console.log('════════════════════════════════════════════════')
 console.log('Testing Custom Problem Solver & Parser')

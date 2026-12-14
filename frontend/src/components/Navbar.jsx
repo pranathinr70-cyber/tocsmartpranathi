@@ -1,13 +1,5 @@
 import { useState } from 'react'
-
-const NAV_ITEMS = [
-  { id: 'home',     label: 'Home' },
-  { id: 'automata', label: 'Solver' },
-  { id: 'diagram',  label: 'Challenge' },
-  { id: 'quiz',     label: 'Quiz' },
-  { id: 'reverse',  label: 'Reverse Lab' },
-  { id: 'progress', label: 'Progress' },
-]
+import { ROUTES as NAV_ITEMS } from '../routes'
 
 export default function Navbar({ currentPage, navigate }) {
   const [menuOpen, setMenuOpen] = useState(false)
