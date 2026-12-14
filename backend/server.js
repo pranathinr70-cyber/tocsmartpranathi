@@ -16,6 +16,7 @@ const __dirname = dirname(__filename)
 const PORT = Number(process.env.PORT) || 3001
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*'
 const app = express()
+app.set('trust proxy', 1)
 
 // ── Middleware ──────────────────────────────────────────────────────────────
 

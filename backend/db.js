@@ -3,6 +3,7 @@
 // Database file: server/toc_smartlab.db (auto-created on first run)
 
 import Database from 'better-sqlite3'
+import fs from 'fs'
 import { fileURLToPath } from 'url'
 import { dirname, join, isAbsolute, resolve } from 'path'
 
@@ -13,6 +14,8 @@ const configuredDbPath = process.env.DB_PATH || './toc_smartlab.db'
 const DB_PATH = isAbsolute(configuredDbPath)
   ? configuredDbPath
   : resolve(__dirname, configuredDbPath)
+
+fs.mkdirSync(dirname(DB_PATH), { recursive: true })
 
 let db
 
