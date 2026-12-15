@@ -103,9 +103,10 @@ export default function DiagramChallenge() {
         <div style={{
           position: 'absolute', top: -50, right: -50, width: 220, height: 220,
           borderRadius: '50%', background: 'rgba(255,255,255,0.04)',
+          pointerEvents: 'none',
         }} />
 
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ position: 'relative', zIndex: 1, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
             <div style={{
               background: 'rgba(255,255,255,0.16)', borderRadius: 14,
@@ -245,6 +246,7 @@ export default function DiagramChallenge() {
 
       {/* ── Interactive SVG Diagram Editor ── */}
       <InteractiveDiagramEditor
+        challengeKey={challenge.id}
         states={states}
         setStates={setStates}
         startState={startState}
@@ -384,7 +386,7 @@ export default function DiagramChallenge() {
               </button>
               {evaluation.passed && (
                 <button
-                  onClick={() => setProblemIndex((i) => (i + 1) % CHALLENGE_PROBLEMS.length)}
+                  onClick={() => setProblemIndex((i) => (i + 1) % filteredProblems.length)}
                   className="btn btn-primary"
                   style={{ background: '#16a34a', borderColor: '#16a34a', fontWeight: 800 }}
                 >

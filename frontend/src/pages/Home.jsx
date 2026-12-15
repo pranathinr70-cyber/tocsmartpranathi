@@ -52,10 +52,7 @@ const COLOR_MAP = {
 }
 
 export default function Home({ navigate }) {
-  const { stats, progress } = useProgress()
-
-  const recentActivity = progress.solverHistory.slice(0, 3)
-  const recentQuizzes  = progress.quizScores.slice(-3).reverse()
+  const { progress } = useProgress()
 
   return (
     <div className="page-container">
@@ -99,24 +96,6 @@ export default function Home({ navigate }) {
         </div>
       </div>
 
-      {/* Stats Row */}
-      <div className="grid-4" style={{ marginBottom: 36 }}>
-        {[
-          { label: 'Quizzes Taken',    value: stats.totalQuizzes,    icon: '🎯', color: 'blue' },
-          { label: 'Avg Quiz Score',   value: `${stats.avgQuizScore}%`, icon: '📈', color: 'green' },
-          { label: 'Problems Solved',  value: stats.totalSolves,     icon: '⚙️', color: 'purple' },
-          { label: 'Topics Explored',  value: `${stats.topicsCount}/${TOPICS.length}`, icon: '📚', color: 'red' },
-        ].map(s => (
-          <div key={s.label} className="card" style={{ textAlign:'center', padding:'20px 16px' }}>
-            <div style={{ fontSize:'1.8rem', marginBottom:6 }}>{s.icon}</div>
-            <div style={{
-              fontSize:'1.75rem', fontWeight:800, color: COLOR_MAP[s.color].accent,
-            }}>{s.value}</div>
-            <div style={{ fontSize:'0.82rem', color:'var(--text-muted)', fontWeight:500 }}>{s.label}</div>
-          </div>
-        ))}
-      </div>
-
       {/* Module Cards */}
       <h2 className="section-heading">📦 Modules</h2>
       <p className="section-subheading">Choose a module to start learning and practising</p>
@@ -151,7 +130,7 @@ export default function Home({ navigate }) {
       {/* Topic Cards */}
       <h2 className="section-heading">📚 Topics Covered</h2>
       <p className="section-subheading">All Theory of Computation topics in one place</p>
-      <div className="grid-4" style={{ marginBottom: 36 }}>
+      <div className="grid-4">
         {TOPICS.map(t => {
           const visited = progress.topicsVisited.includes(t.id)
           const c = COLOR_MAP[t.color] || COLOR_MAP.blue
@@ -170,79 +149,6 @@ export default function Home({ navigate }) {
             </div>
           )
         })}
-      </div>
-
-      {/* Recent Activity + Quick Links */}
-      <div className="grid-2">
-        {/* Recent Activity */}
-        <div className="card">
-          <h3 style={{ fontWeight:700, color:'var(--navy)', marginBottom:16 }}>🕐 Recent Activity</h3>
-          {recentActivity.length === 0 && recentQuizzes.length === 0 ? (
-            <div style={{ color:'var(--text-muted)', fontSize:'0.9rem', textAlign:'center', padding:'20px 0' }}>
-              No activity yet — start solving or take a quiz!
-            </div>
-          ) : (
-            <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
-              {recentQuizzes.map((q, i) => (
-                <div key={i} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 14px',
-                  background:'var(--off-white)', borderRadius:'var(--radius-sm)' }}>
-                  <span style={{ fontSize:'1.1rem' }}>🎯</span>
-                  <div style={{ flex:1 }}>
-                    <div style={{ fontSize:'0.88rem', fontWeight:600 }}>Quiz: {q.topic}</div>
-                    <div style={{ fontSize:'0.78rem', color:'var(--text-muted)' }}>
-                      Score: {q.score}/{q.total} · {new Date(q.date).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <span className={`badge ${q.score / q.total >= 0.7 ? 'badge-green' : 'badge-red'}`}>
-                    {Math.round((q.score / q.total) * 100)}%
-                  </span>
-                </div>
-              ))}
-              {recentActivity.map((a, i) => (
-                <div key={i} style={{ display:'flex', alignItems:'center', gap:10, padding:'10px 14px',
-                  background:'var(--off-white)', borderRadius:'var(--radius-sm)' }}>
-                  <span style={{ fontSize:'1.1rem' }}>⚙️</span>
-                  <div style={{ flex:1 }}>
-                    <div style={{ fontSize:'0.88rem', fontWeight:600 }}>Solver: {a.type}</div>
-                    <div style={{ fontSize:'0.78rem', color:'var(--text-muted)', fontFamily:'var(--font-mono)' }}>
-                      Input: "{a.input}" · {new Date(a.date).toLocaleDateString()}
-                    </div>
-                  </div>
-                  <span className={`badge ${a.result === 'Accepted' ? 'badge-green' : 'badge-red'}`}>
-                    {a.result}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Progress Summary */}
-        <div className="card">
-          <h3 style={{ fontWeight:700, color:'var(--navy)', marginBottom:16 }}>📊 Progress Summary</h3>
-          {[
-            { label: 'Quiz Performance',    value: stats.avgQuizScore,      color: 'var(--royal)' },
-            { label: 'Diagram Accuracy',    value: stats.diagramAccuracy,   color: 'var(--accent-green)' },
-            { label: 'Topics Explored',     value: Math.round((stats.topicsCount / TOPICS.length) * 100), color: 'var(--accent-purple)' },
-          ].map(p => (
-            <div key={p.label} style={{ marginBottom:16 }}>
-              <div style={{ display:'flex', justifyContent:'space-between', marginBottom:6 }}>
-                <span style={{ fontSize:'0.88rem', fontWeight:600, color:'var(--text-secondary)' }}>{p.label}</span>
-                <span style={{ fontSize:'0.88rem', fontWeight:700, color: p.color }}>{p.value}%</span>
-              </div>
-              <div className="progress-bar-track">
-                <div className="progress-bar-fill" style={{ width:`${p.value}%`, background: p.color }} />
-              </div>
-            </div>
-          ))}
-          <button
-            className="btn btn-primary w-full"
-            style={{ marginTop:8 }}
-            onClick={() => navigate('progress')}
-          >
-            View Full Dashboard →
-          </button>
-        </div>
       </div>
     </div>
   )

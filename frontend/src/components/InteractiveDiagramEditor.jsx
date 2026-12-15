@@ -4,6 +4,7 @@ const STATE_RADIUS = 28
 const FINAL_INNER_RADIUS = 22
 
 export default function InteractiveDiagramEditor({
+  challengeKey,
   states,
   setStates,
   startState,
@@ -28,8 +29,49 @@ export default function InteractiveDiagramEditor({
   const [renameModal, setRenameModal] = useState(null) // { oldName, newName }
   const [draggingState, setDraggingState] = useState(null)
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 })
+  const [history, setHistory] = useState([])
 
   const svgRef = useRef(null)
+  const dragSnapshotRef = useRef(null)
+
+  // Clear undo history when switching challenges
+  useEffect(() => {
+    setHistory([])
+    setSelectedState(null)
+    setSelectedTransition(null)
+  }, [challengeKey])
+
+  const createSnapshot = () => ({
+    states: states.map(s => ({ ...s })),
+    startState,
+    finalStates: [...finalStates],
+    trapStates: [...trapStates],
+    transitions: transitions.map(t => ({ ...t })),
+  })
+
+  const pushHistory = (snapshot = createSnapshot()) => {
+    setHistory(prev => [...prev.slice(-49), snapshot])
+  }
+
+  const handleUndo = () => {
+    if (history.length === 0) return
+    const previous = history[history.length - 1]
+    setHistory(prev => prev.slice(0, -1))
+    setStates(previous.states)
+    setStartState(previous.startState)
+    setFinalStates(previous.finalStates)
+    setTrapStates(previous.trapStates)
+    setTransitions(previous.transitions)
+    setSelectedState(null)
+    setSelectedTransition(null)
+  }
+
+  const handleReset = () => {
+    setHistory([])
+    setSelectedState(null)
+    setSelectedTransition(null)
+    if (onReset) onReset()
+  }
 
   // Map of state positions
   // State object: { id: string, x: number, y: number }
@@ -55,6 +97,7 @@ export default function InteractiveDiagramEditor({
 
   // 1. ADD STATE
   const handleAddState = () => {
+    pushHistory()
     // Generate next state name q0, q1, q2...
     let idx = 0
     while (states.some(s => s.id === `q${idx}`)) {
@@ -80,6 +123,7 @@ export default function InteractiveDiagramEditor({
   // 2. DELETE (state or transition)
   const handleDelete = () => {
     if (selectedState) {
+      pushHistory()
       const stateId = selectedState
       setStates(states.filter(s => s.id !== stateId))
       setTransitions(transitions.filter(t => t.from !== stateId && t.to !== stateId))
@@ -88,6 +132,7 @@ export default function InteractiveDiagramEditor({
       setTrapStates(trapStates.filter(s => s !== stateId))
       setSelectedState(null)
     } else if (selectedTransition) {
+      pushHistory()
       setTransitions(transitions.filter(t => t.id !== selectedTransition))
       setSelectedTransition(null)
     }
@@ -96,6 +141,7 @@ export default function InteractiveDiagramEditor({
   // 3. SET START
   const handleSetStart = () => {
     if (!selectedState) return
+    pushHistory()
     if (startState === selectedState) {
       setStartState(null)
     } else {
@@ -106,6 +152,7 @@ export default function InteractiveDiagramEditor({
   // 4. SET FINAL
   const handleSetFinal = () => {
     if (!selectedState) return
+    pushHistory()
     if (finalStates.includes(selectedState)) {
       setFinalStates(finalStates.filter(s => s !== selectedState))
     } else {
@@ -116,6 +163,7 @@ export default function InteractiveDiagramEditor({
   // 5. SET TRAP
   const handleSetTrap = () => {
     if (!selectedState) return
+    pushHistory()
     if (trapStates.includes(selectedState)) {
       setTrapStates(trapStates.filter(s => s !== selectedState))
     } else {
@@ -189,6 +237,7 @@ export default function InteractiveDiagramEditor({
     const { from, to, isEdit, transId, isBackLoop } = symbolModal
 
     if (isEdit && transId) {
+      pushHistory()
       setTransitions(transitions.map(t => (t.id === transId ? { ...t, symbol } : t)))
     } else {
       // Check if existing transition from -> to exists
@@ -197,10 +246,12 @@ export default function InteractiveDiagramEditor({
         // Merge symbol if not already present
         const curSyms = existing.symbol.split(',').map(s => s.trim())
         if (!curSyms.includes(symbol)) {
+          pushHistory()
           const merged = [...curSyms, symbol].join(',')
           setTransitions(transitions.map(t => (t.id === existing.id ? { ...t, symbol: merged, curve: isBackLoop || t.curve } : t)))
         }
       } else {
+        pushHistory()
         const newTrans = {
           id: `t_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`,
           from,
@@ -228,6 +279,7 @@ export default function InteractiveDiagramEditor({
       return
     }
 
+    pushHistory()
     setStates(states.map(s => (s.id === oldName ? { ...s, id: trimmed } : s)))
     setTransitions(transitions.map(t => {
       let from = t.from === oldName ? trimmed : t.from
@@ -247,6 +299,7 @@ export default function InteractiveDiagramEditor({
     const coords = getSVGCoordinates(e)
     const st = states.find(s => s.id === stateId)
     if (st) {
+      dragSnapshotRef.current = { id: stateId, x: st.x, y: st.y, snapshot: createSnapshot() }
       setDraggingState(stateId)
       setDragOffset({ x: coords.x - st.x, y: coords.y - st.y })
     }
@@ -262,6 +315,13 @@ export default function InteractiveDiagramEditor({
   }
 
   const handlePointerUp = () => {
+    if (draggingState && dragSnapshotRef.current) {
+      const moved = states.find(s => s.id === dragSnapshotRef.current.id)
+      if (moved && (moved.x !== dragSnapshotRef.current.x || moved.y !== dragSnapshotRef.current.y)) {
+        pushHistory(dragSnapshotRef.current.snapshot)
+      }
+    }
+    dragSnapshotRef.current = null
     setDraggingState(null)
   }
 
@@ -553,6 +613,16 @@ export default function InteractiveDiagramEditor({
         </button>
 
         <button
+          onClick={handleUndo}
+          disabled={history.length === 0}
+          className="btn btn-secondary btn-sm"
+          style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700 }}
+          title="Undo last diagram action"
+        >
+          <span>↩️</span> Undo
+        </button>
+
+        <button
           onClick={handleDelete}
           disabled={!selectedState && !selectedTransition}
           className="btn btn-danger btn-sm"
@@ -563,7 +633,7 @@ export default function InteractiveDiagramEditor({
         </button>
 
         <button
-          onClick={onReset}
+          onClick={handleReset}
           className="btn btn-secondary btn-sm"
           style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto', fontWeight: 700 }}
           title="Reset canvas"

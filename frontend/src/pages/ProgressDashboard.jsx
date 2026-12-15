@@ -1,5 +1,6 @@
 import { useProgress } from '../hooks/useProgress'
 import { QUIZ_TOPICS } from '../data/quizBank'
+import { TOPICS } from '../data/tocData'
 
 const C = {
   navy:      '#0d2b5e',
@@ -55,13 +56,18 @@ export default function ProgressDashboard({ navigate }) {
     totalCorrectAnswers,
     overallAccuracy,
     avgQuizScore,
+    totalSolves,
+    topicsCount,
+    diagramAccuracy,
     topicPerformance,
     strongestTopic,
     weakestTopic,
     smartRecommendation,
   } = stats
 
+  const recentActivity = (progress.solverHistory || []).slice(0, 4)
   const recentQuizzes = [...progress.quizScores].reverse().slice(0, 8)
+  const recentQuizCards = [...progress.quizScores].reverse().slice(0, 3)
 
   const handleClear = () => {
     if (window.confirm('Clear all your stored learning progress? This cannot be undone.')) {
@@ -151,6 +157,41 @@ export default function ProgressDashboard({ navigate }) {
           </button>
         </div>
       )}
+
+      {/* ── Overview Stat Cards (Moved from Home) ── */}
+      <div style={{
+        display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+        gap: 16, marginBottom: 20,
+      }}>
+        <StatCard
+          label="Quizzes Taken"
+          value={totalQuizzes}
+          icon="🎯"
+          color={C.royal}
+          sub="total quiz sessions"
+        />
+        <StatCard
+          label="Avg Quiz Score"
+          value={`${avgQuizScore}%`}
+          icon="📈"
+          color={C.green}
+          sub="average marks across attempts"
+        />
+        <StatCard
+          label="Problems Solved"
+          value={totalSolves}
+          icon="⚙️"
+          color={C.purple}
+          sub="solver runs completed"
+        />
+        <StatCard
+          label="Topics Covered"
+          value={`${topicsCount}/${TOPICS.length}`}
+          icon="📚"
+          color={C.red}
+          sub="TOC modules explored"
+        />
+      </div>
 
       {/* ── Key Statistics Row (4 Stat Cards) ── */}
       <div style={{
@@ -242,6 +283,86 @@ export default function ProgressDashboard({ navigate }) {
               {weakestTopic ? `${weakestTopic.avgScore}% avg score · recommended for reinforcement` : 'Great job! Maintain consistent practice'}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* ── Recent Activity & Progress Summary (Moved from Home) ── */}
+      <div className="grid-2" style={{ marginBottom: 28 }}>
+        {/* Recent Activity */}
+        <div style={{
+          background: C.white, borderRadius: 16, border: `1.5px solid ${C.border}`,
+          padding: '24px 26px', boxShadow: '0 2px 10px rgba(0,0,0,.04)',
+        }}>
+          <h2 style={{ margin: '0 0 16px', fontSize: '1.15rem', fontWeight: 800, color: C.navy }}>
+            🕐 Recent Activity
+          </h2>
+          {recentActivity.length === 0 && recentQuizCards.length === 0 ? (
+            <div style={{ color: C.gray, fontSize: '0.9rem', textAlign: 'center', padding: '24px 0' }}>
+              No activity yet — start solving or take a quiz!
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {recentQuizCards.map((q, i) => (
+                <div key={`q-${i}`} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
+                  background: C.grayL, borderRadius: 10, border: `1px solid ${C.border}`,
+                }}>
+                  <span style={{ fontSize: '1.1rem' }}>🎯</span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: C.navy }}>Quiz: {getTopicLabel(q.topic)}</div>
+                    <div style={{ fontSize: '0.78rem', color: C.gray }}>
+                      Score: {q.score}/{q.total} · {new Date(q.date).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <span className={`badge ${q.score / q.total >= 0.7 ? 'badge-green' : 'badge-red'}`}>
+                    {Math.round((q.score / q.total) * 100)}%
+                  </span>
+                </div>
+              ))}
+              {recentActivity.map((a, i) => (
+                <div key={`s-${i}`} style={{
+                  display: 'flex', alignItems: 'center', gap: 10, padding: '10px 14px',
+                  background: C.grayL, borderRadius: 10, border: `1px solid ${C.border}`,
+                }}>
+                  <span style={{ fontSize: '1.1rem' }}>⚙️</span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '0.88rem', fontWeight: 700, color: C.navy }}>Solver: {a.type}</div>
+                    <div style={{ fontSize: '0.78rem', color: C.gray, fontFamily: 'var(--font-mono)' }}>
+                      Input: "{a.input}" · {new Date(a.date).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <span className={`badge ${a.result === 'Accepted' ? 'badge-green' : 'badge-red'}`}>
+                    {a.result}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Progress Summary */}
+        <div style={{
+          background: C.white, borderRadius: 16, border: `1.5px solid ${C.border}`,
+          padding: '24px 26px', boxShadow: '0 2px 10px rgba(0,0,0,.04)',
+        }}>
+          <h2 style={{ margin: '0 0 16px', fontSize: '1.15rem', fontWeight: 800, color: C.navy }}>
+            📊 Progress Summary
+          </h2>
+          {[
+            { label: 'Quiz Performance', value: avgQuizScore, color: C.royal },
+            { label: 'Diagram Accuracy', value: diagramAccuracy, color: C.green },
+            { label: 'Topics Explored', value: Math.round((topicsCount / TOPICS.length) * 100), color: C.purple },
+          ].map(p => (
+            <div key={p.label} style={{ marginBottom: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+                <span style={{ fontSize: '0.88rem', fontWeight: 700, color: C.navy }}>{p.label}</span>
+                <span style={{ fontSize: '0.88rem', fontWeight: 800, color: p.color }}>{p.value}%</span>
+              </div>
+              <div className="progress-bar-track">
+                <div className="progress-bar-fill" style={{ width: `${p.value}%`, background: p.color }} />
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

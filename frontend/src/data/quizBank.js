@@ -1,5 +1,8 @@
 // quizBank.js – Comprehensive Question Bank for TOC Quiz Arena
-// Covering all 14 TOC topics with Easy, Medium, and Hard difficulties
+// Covering all 14 TOC topics with Easy, Medium, and Hard difficulties (100 questions/topic = 1,400 total)
+
+import { EXTRA_QUESTIONS } from './quizBankExtra.js'
+import { generateTopicQuestions } from './quizGenerator.js'
 
 export const QUIZ_TOPICS = [
   { id: 'all',           label: 'All Topics (Comprehensive)', icon: '🌐' },
@@ -705,33 +708,35 @@ export function generateDynamicVariation(topicId, difficulty = 'Medium') {
   return pool[randNum(0, pool.length - 1)]
 }
 
+// ─── Combined 1,400-Question Bank (100 per topic × 14 topics) ─────────────────
+const MANUAL_QUESTIONS = [...STATIC_QUESTION_BANK, ...EXTRA_QUESTIONS]
+
+export const FULL_QUESTION_BANK = QUIZ_TOPICS
+  .filter(t => t.id !== 'all')
+  .flatMap(t => {
+    const manual = MANUAL_QUESTIONS.filter(q => q.topic === t.id).slice(0, 100)
+    const needed = Math.max(0, 100 - manual.length)
+    const generated = generateTopicQuestions(t.id, needed)
+    return [...manual, ...generated]
+  })
+
 // ─── Quiz Generator ───────────────────────────────────────────────────────────
-// Randomizes questions and option orders without repeating
-// Returns { questions, updatedUsedIds } instead of just an array
+// Randomizes questions and option orders without repeating until all questions
+// in the topic are completed, then recycles from the beginning.
 export function buildQuizSet({ topic = 'all', difficulty = 'all', count = 10, usedIds = [] }) {
-  let pool = STATIC_QUESTION_BANK.filter(q => {
+  const pool = FULL_QUESTION_BANK.filter(q => {
     const matchTopic = topic === 'all' || q.topic === topic
     const matchDiff = difficulty === 'all' || q.difficulty.toLowerCase() === difficulty.toLowerCase()
     return matchTopic && matchDiff
   })
 
-  // If pool is smaller than requested count, top it up with dynamic variations
-  while (pool.length < count) {
-    const fresh = generateDynamicVariation(topic, difficulty === 'all' ? 'Medium' : difficulty)
-    if (!pool.some(p => p.question === fresh.question)) {
-      pool.push(fresh)
-    } else {
-      break
-    }
-  }
-
-  // ── Smart deduplication: prefer questions not shown before ──
+  // ── Smart deduplication: prefer questions not attempted yet ──
   let unusedPool = pool.filter(q => !usedIds.includes(q.id))
-  const usedPool   = pool.filter(q =>  usedIds.includes(q.id))
+  const usedPool = pool.filter(q => usedIds.includes(q.id))
   let didReset = false
 
   if (unusedPool.length === 0 && pool.length > 0) {
-    // All questions exhausted — reset history and start fresh cycle
+    // All questions exhausted — reset history and recycle from the full pool
     unusedPool = [...pool]
     didReset = true
   }
@@ -744,21 +749,25 @@ export function buildQuizSet({ topic = 'all', difficulty = 'all', count = 10, us
   }
 
   let selected = shuffledUnused.slice(0, count)
+  let recycledIds = []
 
-  // If we still need more questions, fill from already-used pool
-  if (selected.length < count) {
+  // If fewer than `count` unused questions remain, finish the quiz by recycling from usedPool
+  if (selected.length < count && usedPool.length > 0) {
     const shuffledUsed = [...usedPool]
     for (let i = shuffledUsed.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[shuffledUsed[i], shuffledUsed[j]] = [shuffledUsed[j], shuffledUsed[i]]
     }
-    selected = [...selected, ...shuffledUsed].slice(0, count)
+    const extra = shuffledUsed.slice(0, count - selected.length)
+    recycledIds = extra.map(q => q.id)
+    selected = [...selected, ...extra]
+    didReset = true
   }
 
   // Compute updated used IDs for history tracking
-  const newlySelectedIds = selected.map(q => q.id).filter(id => id && !id.startsWith('dyn_'))
+  const newlySelectedIds = selected.map(q => q.id).filter(Boolean)
   const updatedUsedIds = didReset
-    ? newlySelectedIds
+    ? (recycledIds.length > 0 ? recycledIds : newlySelectedIds)
     : [...new Set([...usedIds, ...newlySelectedIds])]
 
   // For each question, randomize option order while tracking correct answer!
