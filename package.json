@@ -1,0 +1,14 @@
+{
+  "name": "toc-smart-lab",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "install:all": "npm --prefix frontend install && npm --prefix backend install",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "build": "npm run install:all && npm run build:frontend",
+    "start:backend": "npm --prefix backend run start",
+    "start": "npm --prefix backend run start"
+  }
+}

@@ -1,0 +1,529 @@
+// customProblemSolver.js — Rule-based solver and query analyzer for TOC questions
+// Replaces fragile keyword matching with verified semantic parsing & algorithmic generation.
+
+import { SOLVER_PROBLEMS } from '../data/solverProblems.js'
+
+function linRow(names, W = 620, H = 210, y = 115) {
+  const n = names.length
+  const pad = 100
+  const gap = n > 1 ? (W - 2 * pad) / (n - 1) : 0
+  const pos = {}
+  names.forEach((s, i) => { pos[s] = { x: Math.round(pad + i * gap), y, selfLoopDir: 'top' } })
+  return { viewBox: `0 0 ${W} ${H}`, positions: pos }
+}
+
+function linTrap(mainNames, trapName, W = 580, H = 310, mainY = 125, trapY = 250) {
+  const layout = linRow(mainNames, W, H, mainY)
+  const p = layout.positions
+  const avgX = mainNames.length > 1 ? Math.round((p[mainNames[0]].x + p[mainNames[1]].x) / 2) : Math.round(W / 2)
+  layout.positions[trapName] = { x: avgX, y: trapY, selfLoopDir: 'bottom' }
+  return layout
+}
+
+// ─── 1. Exact & High-Confidence Problem Bank Matcher ───────────────────────────
+// Stop words to strip before comparing
+const STOP_WORDS = new Set([
+  'a', 'an', 'the', 'in', 'on', 'of', 'for', 'to', 'with', 'over', 'that', 'all',
+  'construct', 'design', 'draw', 'give', 'write', 'find', 'determine', 'show',
+  'dfa', 'nfa', 'automaton', 'automata', 'machine', 'language', 'string', 'strings',
+  'accepts', 'accepting', 'accepted', 'alphabet', 'sigma', 'where', 'which', 'is', 'are'
+])
+
+function extractKeyTokens(str) {
+  return (str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length > 0 && !STOP_WORDS.has(w))
+}
+
+export function findExactOrCloseBankProblem(query, activeTopicId = null) {
+  if (!query || !query.trim()) return null
+  const cleanQ = query.trim().toLowerCase()
+
+  // First: check exact title or exact question match across bank
+  const pool = activeTopicId && SOLVER_PROBLEMS[activeTopicId]
+    ? SOLVER_PROBLEMS[activeTopicId]
+    : Object.values(SOLVER_PROBLEMS).flat()
+
+  // Exact match
+  for (const p of pool) {
+    if (p.title.toLowerCase() === cleanQ || p.question.toLowerCase() === cleanQ) {
+      return p
+    }
+  }
+
+  // High-specificity token match
+  const qTokens = extractKeyTokens(cleanQ)
+  if (qTokens.length === 0) return null
+
+  let bestProblem = null
+  let bestScore = 0
+
+  for (const p of pool) {
+    const pTitleTokens = extractKeyTokens(p.title)
+    const pTokens = extractKeyTokens(p.question + ' ' + p.title)
+
+    // Check if the user query contains the title or vice versa
+    if (cleanQ.includes(p.title.toLowerCase()) || p.title.toLowerCase().includes(cleanQ)) {
+      const score = 100 + pTitleTokens.length
+      if (score > bestScore) {
+        bestScore = score
+        bestProblem = p
+      }
+      continue
+    }
+
+    // Jaccard similarity on non-stop tokens
+    const pSet = new Set(pTokens)
+    let overlap = 0
+    qTokens.forEach(t => { if (pSet.has(t)) overlap++ })
+
+    const jaccard = overlap / (new Set([...qTokens, ...pTokens]).size || 1)
+    if (overlap >= 3 && jaccard >= 0.55 && overlap > bestScore) {
+      bestScore = overlap
+      bestProblem = p
+    }
+  }
+
+  return bestScore >= 3 ? bestProblem : null
+}
+
+// ─── 2. Algorithmic DFA Synthesizer for Supported Problem Classes ─────────────
+
+function detectAlphabet(text) {
+  const has01 = /0|1/.test(text)
+  const hasAB = /a|b/.test(text)
+  if (has01 && !hasAB) return ['0', '1']
+  return ['a', 'b']
+}
+
+/** Synthesize DFA for: Strings starting with pattern */
+function synthesizePrefixDFA(prefix, alphabet) {
+  const K = prefix.length
+  const states = []
+  for (let i = 0; i <= K; i++) states.push(`q${i}`)
+  states.push('trap')
+
+  const transitions = []
+  const otherSym = (sym) => alphabet.filter(s => s !== sym)
+
+  for (let i = 0; i < K; i++) {
+    const expected = prefix[i]
+    transitions.push({ from: `q${i}`, to: `q${i + 1}`, symbol: expected })
+    otherSym(expected).forEach(s => {
+      transitions.push({ from: `q${i}`, to: 'trap', symbol: s })
+    })
+  }
+
+  // Accepting state loops on all alphabet symbols
+  alphabet.forEach(s => {
+    transitions.push({ from: `q${K}`, to: `q${K}`, symbol: s })
+    transitions.push({ from: 'trap', to: 'trap', symbol: s })
+  })
+
+  const mainStates = states.slice(0, K + 1)
+  const layout = linTrap(mainStates, 'trap', 640, 310)
+
+  const deltaTable = transitions.map(t => [t.from, t.symbol, t.to])
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates: [`q${K}`],
+    trapStates: ['trap'],
+    transitions,
+    layout,
+    explanation: [
+      `State q0 is the initial state. To be accepted, the string must start with "${prefix}".`,
+      ...prefix.split('').map((ch, i) => `In state q${i}, reading "${ch}" advances to q${i + 1}. Any other symbol transitions to the trap state.`),
+      `State q${K} is accepting; once "${prefix}" is verified, all subsequent symbols loop in q${K}.`,
+      `The trap state is absorbing and permanently rejects invalid prefixes.`,
+    ],
+    formalDef: {
+      Q: `{${states.join(', ')}}`,
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: `{q${K}}`,
+      delta: deltaTable,
+    },
+    acceptedStrings: [
+      { str: prefix, trace: `Matches required prefix "${prefix}" exactly ✓` },
+      { str: prefix + alphabet[0], trace: `q0 → ... → q${K} → q${K} ✓` },
+      { str: prefix + alphabet[1] + alphabet[0], trace: `Valid prefix followed by arbitrary suffix ✓` },
+    ],
+    rejectedStrings: [
+      { str: 'ε', trace: `q0 (empty string is rejected) ✗` },
+      { str: otherSym(prefix[0])[0] || '', trace: `First symbol is wrong → trap ✗` },
+      { str: prefix.slice(0, -1) || 'x', trace: `Prefix incomplete ✗` },
+    ],
+    keyTakeaway: `Prefix-matching DFA: reading any character not matching "${prefix}" at index i immediately diverts into the dead/trap state.`,
+  }
+}
+
+/** Synthesize DFA for: Strings ending with pattern */
+function synthesizeSuffixDFA(suffix, alphabet) {
+  const K = suffix.length
+  const states = []
+  for (let i = 0; i <= K; i++) states.push(`q${i}`)
+
+  const transitions = []
+
+  // Transition computation via longest prefix matching
+  for (let i = 0; i <= K; i++) {
+    const curPrefix = suffix.slice(0, i)
+    alphabet.forEach(sym => {
+      const nextCandidate = curPrefix + sym
+      let nextLen = 0
+      for (let j = Math.min(K, nextCandidate.length); j >= 1; j--) {
+        if (nextCandidate.endsWith(suffix.slice(0, j))) {
+          nextLen = j
+          break
+        }
+      }
+      transitions.push({ from: `q${i}`, to: `q${nextLen}`, symbol: sym })
+    })
+  }
+
+  const layout = linRow(states, 620, 210, 115)
+  const deltaTable = transitions.map(t => [t.from, t.symbol, t.to])
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates: [`q${K}`],
+    trapStates: [],
+    transitions,
+    layout,
+    explanation: [
+      `State q0 represents "no characters of suffix matched yet".`,
+      ...suffix.split('').map((ch, i) => `State q${i + 1} represents "matched '${suffix.slice(0, i + 1)}' at the end of current input".`),
+      `State q${K} is the accepting state, reached whenever the string currently ends in "${suffix}".`,
+      `Whenever a mismatched character is read, the DFA falls back to the longest suffix of the current history that matches a prefix of "${suffix}".`,
+    ],
+    formalDef: {
+      Q: `{${states.join(', ')}}`,
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: `{q${K}}`,
+      delta: deltaTable,
+    },
+    acceptedStrings: [
+      { str: suffix, trace: `q0 → ... → q${K} ✓` },
+      { str: alphabet[0] + suffix, trace: `Prefix + "${suffix}" → ends in q${K} ✓` },
+      { str: alphabet[1] + alphabet[0] + suffix, trace: `Ends with "${suffix}" ✓` },
+    ],
+    rejectedStrings: [
+      { str: 'ε', trace: `q0 (empty string) ✗` },
+      { str: suffix.slice(0, -1) || 'x', trace: `Missing final symbol ✗` },
+      { str: suffix + alphabet.find(s => s !== suffix[suffix.length - 1]), trace: `Suffix broken by trailing symbol ✗` },
+    ],
+    keyTakeaway: `Suffix DFA with ${K + 1} states. State q${K} is accepting, but transitions out if subsequent symbols disrupt the ending.`,
+  }
+}
+
+/** Synthesize DFA for: Strings containing pattern as a substring */
+function synthesizeSubstringDFA(substring, alphabet) {
+  const K = substring.length
+  const states = []
+  for (let i = 0; i <= K; i++) states.push(`q${i}`)
+
+  const transitions = []
+
+  for (let i = 0; i < K; i++) {
+    const curPrefix = substring.slice(0, i)
+    alphabet.forEach(sym => {
+      const nextCandidate = curPrefix + sym
+      let nextLen = 0
+      for (let j = Math.min(K, nextCandidate.length); j >= 1; j--) {
+        if (nextCandidate.endsWith(substring.slice(0, j))) {
+          nextLen = j
+          break
+        }
+      }
+      transitions.push({ from: `q${i}`, to: `q${nextLen}`, symbol: sym })
+    })
+  }
+
+  // Once substring is matched, qK absorbs all symbols
+  alphabet.forEach(sym => {
+    transitions.push({ from: `q${K}`, to: `q${K}`, symbol: sym })
+  })
+
+  const layout = linRow(states, 620, 210, 115)
+  const deltaTable = transitions.map(t => [t.from, t.symbol, t.to])
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates: [`q${K}`],
+    trapStates: [],
+    transitions,
+    layout,
+    explanation: [
+      `State q0 represents no matched characters of substring "${substring}".`,
+      ...substring.split('').map((_, i) => `State q${i + 1} represents matching prefix of length ${i + 1}.`),
+      `State q${K} is absorbing and accepting: once substring "${substring}" is discovered anywhere, the string is accepted.`,
+    ],
+    formalDef: {
+      Q: `{${states.join(', ')}}`,
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: `{q${K}}`,
+      delta: deltaTable,
+    },
+    acceptedStrings: [
+      { str: substring, trace: `Exact substring match ✓` },
+      { str: alphabet[0] + substring + alphabet[1], trace: `Embedded substring ✓` },
+    ],
+    rejectedStrings: [
+      { str: 'ε', trace: `Empty string ✗` },
+      { str: substring.slice(0, -1) || 'x', trace: `Incomplete match ✗` },
+    ],
+    keyTakeaway: `Substring recognizer with absorbing final state q${K}. Once entered, acceptance is permanent.`,
+  }
+}
+
+/** Synthesize DFA for: Parity of a specific symbol */
+function synthesizeParityDFA(sym, isEven, alphabet) {
+  const otherSyms = alphabet.filter(s => s !== sym)
+  const states = ['q0', 'q1']
+  const transitions = [
+    { from: 'q0', to: 'q1', symbol: sym },
+    { from: 'q1', to: 'q0', symbol: sym },
+  ]
+  otherSyms.forEach(o => {
+    transitions.push({ from: 'q0', to: 'q0', symbol: o })
+    transitions.push({ from: 'q1', to: 'q1', symbol: o })
+  })
+
+  const finalStates = isEven ? ['q0'] : ['q1']
+  const layout = linRow(states, 500, 210, 115)
+  const parityName = isEven ? 'even' : 'odd'
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates,
+    trapStates: [],
+    transitions,
+    layout,
+    explanation: [
+      `State q0 represents an even number of "${sym}"s (initially 0, which is even).`,
+      `State q1 represents an odd number of "${sym}"s.`,
+      `Reading "${sym}" toggles parity between q0 and q1.`,
+      `Other alphabet symbols (${otherSyms.join(', ')}) do not change the count of "${sym}" and self-loop.`,
+    ],
+    formalDef: {
+      Q: '{q0, q1}',
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: `{${finalStates.join(', ')}}`,
+      delta: transitions.map(t => [t.from, t.symbol, t.to]),
+    },
+    acceptedStrings: [
+      isEven
+        ? { str: 'ε', trace: `0 occurrences of "${sym}" (even) ✓` }
+        : { str: sym, trace: `1 occurrence of "${sym}" (odd) ✓` },
+      isEven
+        ? { str: sym + sym, trace: `2 occurrences of "${sym}" (even) ✓` }
+        : { str: sym + sym + sym, trace: `3 occurrences of "${sym}" (odd) ✓` },
+    ],
+    rejectedStrings: [
+      isEven
+        ? { str: sym, trace: `1 occurrence of "${sym}" (odd) ✗` }
+        : { str: 'ε', trace: `0 occurrences of "${sym}" (even) ✗` },
+      isEven
+        ? { str: sym + sym + sym, trace: `3 occurrences of "${sym}" (odd) ✗` }
+        : { str: sym + sym, trace: `2 occurrences of "${sym}" (even) ✗` },
+    ],
+    keyTakeaway: `2-state parity DFA. Parity is an invariant maintained across all inputs by toggling on "${sym}".`,
+  }
+}
+
+/** Synthesize DFA for: Length divisible by N */
+function synthesizeLengthDivisibleDFA(N, alphabet) {
+  const states = Array.from({ length: N }, (_, i) => `q${i}`)
+  const transitions = []
+
+  for (let i = 0; i < N; i++) {
+    const next = (i + 1) % N
+    alphabet.forEach(s => {
+      transitions.push({ from: `q${i}`, to: `q${next}`, symbol: s })
+    })
+  }
+
+  const layout = linRow(states, Math.max(500, N * 130), 210, 115)
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates: ['q0'],
+    trapStates: [],
+    transitions,
+    layout,
+    explanation: [
+      `The states q0, q1, ..., q${N - 1} represent string length modulo ${N}.`,
+      `State q0 corresponds to length mod ${N} = 0 (accepting, including empty string ε).`,
+      `Each symbol consumed advances the cyclic counter by 1.`,
+    ],
+    formalDef: {
+      Q: `{${states.join(', ')}}`,
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: '{q0}',
+      delta: transitions.map(t => [t.from, t.symbol, t.to]),
+    },
+    acceptedStrings: [
+      { str: 'ε', trace: `Length 0 (divisible by ${N}) ✓` },
+      { str: alphabet[0].repeat(N), trace: `Length ${N} ✓` },
+    ],
+    rejectedStrings: [
+      { str: alphabet[0], trace: `Length 1 (not divisible by ${N}) ✗` },
+      { str: alphabet[0].repeat(N - 1), trace: `Length ${N - 1} ✗` },
+    ],
+    keyTakeaway: `Modular arithmetic counter with ${N} states arranged in a directed cycle.`,
+  }
+}
+
+// ─── 3. Main Query Parser & Solver Dispatcher ─────────────────────────────────
+
+export function solveCustomOrBankQuestion(query, activeTopicId) {
+  if (!query || !query.trim()) {
+    return {
+      status: 'empty',
+      message: 'Please enter a problem description.',
+    }
+  }
+
+  // 1. Try finding a genuine match in the bank first
+  const bankMatch = findExactOrCloseBankProblem(query, activeTopicId)
+  if (bankMatch) {
+    return {
+      status: 'bank_match',
+      problem: bankMatch,
+      topicId: activeTopicId || 'dfa',
+    }
+  }
+
+  // 2. Parse query for algorithmic solvable patterns
+  const qLower = query.toLowerCase()
+  const alphabet = detectAlphabet(qLower)
+
+  // Pattern A: Starts with / starting with / begins with [pattern]
+  const prefixMatch = qLower.match(/(?:starts?|starting|begins?)\s+with\s+(?:["']?([a-b0-1]+)["']?)/i)
+  if (prefixMatch && prefixMatch[1]) {
+    const pat = prefixMatch[1]
+    const solution = synthesizePrefixDFA(pat, alphabet)
+    return {
+      status: 'synthesized',
+      problem: {
+        id: `custom_prefix_${pat}_${Date.now()}`,
+        difficulty: pat.length > 2 ? 'Medium' : 'Easy',
+        title: `DFA: Starts with "${pat}"`,
+        question: query.trim(),
+        solution,
+      },
+    }
+  }
+
+  // Pattern B: Ends with / ending with [pattern]
+  const suffixMatch = qLower.match(/(?:ends?|ending)\s+with\s+(?:["']?([a-b0-1]+)["']?)/i)
+  if (suffixMatch && suffixMatch[1]) {
+    const pat = suffixMatch[1]
+    const solution = synthesizeSuffixDFA(pat, alphabet)
+    return {
+      status: 'synthesized',
+      problem: {
+        id: `custom_suffix_${pat}_${Date.now()}`,
+        difficulty: pat.length > 2 ? 'Medium' : 'Easy',
+        title: `DFA: Ends with "${pat}"`,
+        question: query.trim(),
+        solution,
+      },
+    }
+  }
+
+  // Pattern C: Contains substring / containing [pattern]
+  const substrMatch = qLower.match(/(?:contains?|containing|substring)\s+(?:["']?([a-b0-1]+)["']?)/i)
+  if (substrMatch && substrMatch[1]) {
+    const pat = substrMatch[1]
+    const solution = synthesizeSubstringDFA(pat, alphabet)
+    return {
+      status: 'synthesized',
+      problem: {
+        id: `custom_substr_${pat}_${Date.now()}`,
+        difficulty: pat.length > 2 ? 'Medium' : 'Easy',
+        title: `DFA: Contains substring "${pat}"`,
+        question: query.trim(),
+        solution,
+      },
+    }
+  }
+
+  // Pattern D: Parity of a symbol (even or odd number of X's)
+  const parityMatch = qLower.match(/(even|odd)\s+number\s+of\s+([a-b0-1])/i)
+  if (parityMatch) {
+    const isEven = parityMatch[1].toLowerCase() === 'even'
+    const sym = parityMatch[2]
+    const solution = synthesizeParityDFA(sym, isEven, alphabet)
+    return {
+      status: 'synthesized',
+      problem: {
+        id: `custom_parity_${sym}_${Date.now()}`,
+        difficulty: 'Medium',
+        title: `DFA: ${isEven ? 'Even' : 'Odd'} number of "${sym}"s`,
+        question: query.trim(),
+        solution,
+      },
+    }
+  }
+
+  // Pattern E: Length divisible by N
+  const lengthMatch = qLower.match(/length\s+(?:is\s+)?(?:a\s+)?(?:divisible\s+by|multiple\s+of)\s+(\d+)/i)
+  if (lengthMatch) {
+    const N = parseInt(lengthMatch[1], 10)
+    if (N >= 2 && N <= 6) {
+      const solution = synthesizeLengthDivisibleDFA(N, alphabet)
+      return {
+        status: 'synthesized',
+        problem: {
+          id: `custom_length_mod_${N}_${Date.now()}`,
+          difficulty: N > 3 ? 'Hard' : 'Medium',
+          title: `DFA: Length divisible by ${N}`,
+          question: query.trim(),
+          solution,
+        },
+      }
+    }
+  }
+
+  // 3. Problem is not an exact bank match and not in our deterministic synthesis library
+  return {
+    status: 'unsupported',
+    query: query.trim(),
+    reason: 'The question does not closely match a verified problem in the bank and is outside the currently verified algorithmic patterns.',
+    supportedPatterns: [
+      'Prefix matching: e.g. "Construct DFA for strings starting with \'ab\'"',
+      'Suffix matching: e.g. "Construct DFA for strings ending with \'01\'"',
+      'Substring matching: e.g. "DFA accepting strings containing substring \'101\'"',
+      'Parity tracking: e.g. "DFA with an even number of a\'s", "odd number of 0s"',
+      'Length divisibility: e.g. "DFA for strings with length divisible by 3"',
+    ],
+  }
+}
