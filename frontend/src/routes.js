@@ -3,7 +3,6 @@ export const ROUTES = [
   { id: 'automata', path: '/solver', label: 'Solver' },
   { id: 'diagram', path: '/challenge', label: 'Challenge' },
   { id: 'quiz', path: '/quiz', label: 'Quiz' },
-  { id: 'reverse', path: '/reverse-lab', label: 'Reverse Lab' },
   { id: 'progress', path: '/progress', label: 'Progress' },
 ]
 

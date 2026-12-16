@@ -20,7 +20,7 @@ export default function Navbar({ currentPage, navigate }) {
           </div>
         </div>
 
-        {/* Desktop Top Navigation: Home | Solver | Challenge | Quiz | Reverse Lab | Progress */}
+        {/* Desktop Top Navigation: Home | Solver | Challenge | Quiz | Progress */}
         <div className="navbar-nav">
           {NAV_ITEMS.map((item, idx) => (
             <div key={item.id} className="nav-item-wrap">

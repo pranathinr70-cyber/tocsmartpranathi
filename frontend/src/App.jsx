@@ -4,7 +4,6 @@ import Home from './pages/Home'
 import AutomataSolver from './pages/AutomataSolver'
 import DiagramChallenge from './pages/DiagramChallenge'
 import QuizArena from './pages/QuizArena'
-import ReverseAutomataLab from './pages/ReverseAutomataLab'
 import ProgressDashboard from './pages/ProgressDashboard'
 import { ROUTES, getRoutePath, getPageIdFromPath } from './routes'
 
@@ -28,7 +27,6 @@ export default function App() {
           <Route path="/solver" element={<AutomataSolver navigate={navigate} />} />
           <Route path="/challenge" element={<DiagramChallenge navigate={navigate} />} />
           <Route path="/quiz" element={<QuizArena navigate={navigate} />} />
-          <Route path="/reverse-lab" element={<ReverseAutomataLab navigate={navigate} />} />
           <Route path="/progress" element={<ProgressDashboard navigate={navigate} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

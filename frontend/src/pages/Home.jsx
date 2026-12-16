@@ -27,14 +27,6 @@ const MODULE_CARDS = [
     tags: ['MCQ', 'Timed', 'All Topics'],
   },
   {
-    id: 'reverse',
-    title: 'Reverse Automata Lab',
-    icon: '🔬',
-    desc: 'Given a language description, pick the correct automaton from multiple options.',
-    color: 'red',
-    tags: ['Language → Automaton', 'Analysis'],
-  },
-  {
     id: 'progress',
     title: 'Progress Dashboard',
     icon: '📊',
