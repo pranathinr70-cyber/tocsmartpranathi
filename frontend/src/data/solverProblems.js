@@ -135,7 +135,7 @@ export const SOLVER_PROBLEMS = {
           {str:'1001',trace:'even→even→odd→even→even ✓'},{str:'0011',trace:'even→odd→even→even→even ✓'},
         ],
         rejectedStrings: [
-          {str:'0',trace:'even→odd ✗'},{str:'10',trace:'even→even→odd ✗'},{str:'001',trace:'even→odd→even→even... wait: even→odd→even→even→even ✓ [WRONG example - skip]'},
+          {str:'0',trace:'even→odd ✗'},{str:'10',trace:'even→even→odd ✗'},{str:'10100',trace:'even→even→odd→odd→even→odd ✗'},
         ],
         formalDef: { Q:'{even,odd}',Sigma:'{0,1}',q0:'even',F:'{even}',
           delta:[['even','0','odd'],['even','1','even'],['odd','0','even'],['odd','1','odd']] },
@@ -344,7 +344,7 @@ export const SOLVER_PROBLEMS = {
         ],
         acceptedStrings: [
           {str:'b',trace:'q0→ᵇ q1 ✓'},{str:'ab',trace:'q0→ᵃ q0→ᵇ q1 ✓'},
-          {str:'bab',trace:'q0→ᵇ q1→ᵃ q1→ᵇ q0 …wait, ✗ — actually bab has 2 bs'},
+          {str:'bbb',trace:'q0→ᵇ q1→ᵇ q0→ᵇ q1 ✓'},
           {str:'aba',trace:'q0→ᵃ q0→ᵇ q1→ᵃ q1 ✓'},
         ],
         rejectedStrings: [
@@ -380,7 +380,7 @@ export const SOLVER_PROBLEMS = {
           'q3: 3 or more a\'s — trap/dead state. Self-loops on everything.',
         ],
         acceptedStrings: [
-          {str:'aa',trace:'q0→ᵃ q1→ᵃ q2 ✓'},{str:'bab',trace:'q0→ᵇ q0→ᵃ q1→ᵇ q1 ✗ — only 1 a'},
+          {str:'aa',trace:'q0→ᵃ q1→ᵃ q2 ✓'},{str:'aba',trace:'q0→ᵃ q1→ᵇ q1→ᵃ q2 ✓'},
           {str:'aab',trace:'q0→ᵃ q1→ᵃ q2→ᵇ q2 ✓'},{str:'baba',trace:'q0→ᵇ q0→ᵃ q1→ᵇ q1→ᵃ q2 ✓'},
         ],
         rejectedStrings: [

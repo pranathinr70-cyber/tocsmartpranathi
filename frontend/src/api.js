@@ -150,15 +150,47 @@ export async function fetchSession() {
 
 export async function solveWithAIAPI(query, topicId, topicLabel) {
   try {
-    const res = await fetch(`${API_BASE}/ai-solve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, topicId, topicLabel }),
-    })
-    if (!res.ok) return null
-    return await res.json()
-  } catch {
-    return null
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 30000)
+    let res
+    try {
+      res = await fetch(`${API_BASE}/ai-solve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({ query, topicId, topicLabel }),
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+
+    const payload = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        code: payload.code || 'AI_ERROR',
+        ambiguous: !!payload.ambiguous,
+        retryAfterSeconds: payload.retryAfterSeconds || null,
+        error: payload.error || `AI request failed (${res.status})`,
+      }
+    }
+
+    return {
+      ok: true,
+      ...payload,
+    }
+  } catch (err) {
+    const isTimeout = err?.name === 'AbortError'
+    return {
+      ok: false,
+      status: 0,
+      code: isTimeout ? 'AI_TIMEOUT' : 'BACKEND_UNREACHABLE',
+      ambiguous: false,
+      error: isTimeout
+        ? 'AI solver timed out after 30 seconds.'
+        : 'Backend AI service is unreachable.',
+    }
   }
 }
 

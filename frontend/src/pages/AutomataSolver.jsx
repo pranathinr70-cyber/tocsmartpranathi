@@ -6,7 +6,7 @@ import {
   findSolverProblem,
   searchSolverProblems,
 } from '../data/solverProblems'
-import { solveCustomOrBankQuestion } from '../utils/customProblemSolver'
+import { solveCustomOrBankQuestion, validateSolvedProblem } from '../utils/customProblemSolver'
 import { solveWithAIAPI } from '../api'
 
 // ─── Design Tokens & Theme ───────────────────────────────────────────────────
@@ -1090,7 +1090,9 @@ export default function AutomataSolver() {
   const [selectedProblem, setSelectedProblem] = useState(() => SOLVER_PROBLEMS['dfa'][0])
   const [unsupportedInfo, setUnsupportedInfo] = useState(null)
   const [notification, setNotification] = useState(null)
+  const [isGenerating, setIsGenerating] = useState(false)
   const solutionRef = useRef(null)
+  const noticeTimerRef = useRef(null)
 
   // Current topic problems list
   const currentTopicProblems = SOLVER_PROBLEMS[activeTopic] || []
@@ -1098,8 +1100,9 @@ export default function AutomataSolver() {
 
   // Show a temporary alert banner
   const triggerNotice = (msg) => {
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
     setNotification(msg)
-    setTimeout(() => setNotification(null), 3500)
+    noticeTimerRef.current = setTimeout(() => setNotification(null), 4000)
   }
 
   // 1. Topic change
@@ -1126,50 +1129,109 @@ export default function AutomataSolver() {
     }, 100)
   }
 
-  // 3. Generate Solution Button / Enter Key
-  const handleGenerateSolution = async () => {
-    if (!problemQuery.trim()) {
+  // 3. Generate Solution Button / Enter Key / Pattern Click
+  const solveQueryText = async (rawQuery) => {
+    if (isGenerating) return
+    const trimmed = (rawQuery || '').trim()
+    if (!trimmed) {
       triggerNotice('Please enter a problem description or choose an example.')
       return
     }
 
-    const res = solveCustomOrBankQuestion(problemQuery, activeTopic)
+    const res = solveCustomOrBankQuestion(trimmed, activeTopic)
 
     if (res.status === 'bank_match' || res.status === 'synthesized') {
+      const candidateProblem = { ...res.problem, question: trimmed }
+      const check = validateSolvedProblem(candidateProblem, trimmed)
+      if (!check.valid) {
+        setSelectedProblem(null)
+        setUnsupportedInfo({
+          status: 'unsupported',
+          isClarificationNeeded: true,
+          query: trimmed,
+          topicId: activeTopic,
+          topicName: activeTopicMeta?.label || activeTopic,
+          reason: `Generated solution failed internal consistency validation: ${check.reason}`,
+          clarificationPrompt: 'An unverified answer was blocked. Please rephrase or simplify your question.',
+          supportedPatterns: res.supportedPatterns || [],
+        })
+        triggerNotice('Generated solution failed validation and was blocked.')
+        return
+      }
+
       setUnsupportedInfo(null)
-      setSelectedProblem(res.problem)
-      setProblemQuery(res.problem.question)
+      setSelectedProblem(candidateProblem)
       triggerNotice(
         res.status === 'synthesized'
-          ? 'Generated verified algorithmic solution for your custom question.'
+          ? 'Generated verified algorithmic solution for your exact question.'
           : `Loaded verified problem: "${res.problem.title}"`
       )
       setTimeout(() => {
         solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }, 100)
-    } else if (res.status === 'unsupported') {
+      return
+    }
+
+    if (res.status === 'unsupported') {
       // Try optional Gemini AI backend fallback if configured
-      const aiRes = await solveWithAIAPI(problemQuery, activeTopic, activeTopicMeta?.label || activeTopic)
-      if (aiRes?.problem) {
-        setUnsupportedInfo(null)
-        setSelectedProblem(aiRes.problem)
-        triggerNotice('Generated AI-assisted solution via Gemini API.')
+      setIsGenerating(true)
+      try {
+        const aiRes = await solveWithAIAPI(trimmed, activeTopic, activeTopicMeta?.label || activeTopic)
+        if (aiRes?.ok && aiRes.problem) {
+          const aiProblem = { ...aiRes.problem, question: trimmed }
+          const check = validateSolvedProblem(aiProblem, trimmed)
+          if (check.valid) {
+            setUnsupportedInfo(null)
+            setSelectedProblem(aiProblem)
+            triggerNotice('Generated and verified AI solution for your exact question.')
+            setTimeout(() => {
+              solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }, 100)
+            return
+          }
+          // AI output failed client-side consistency check
+          setSelectedProblem(null)
+          setUnsupportedInfo({
+            ...res,
+            aiError: `AI response failed consistency check: ${check.reason}`,
+            aiCode: 'AI_VALIDATION_FAILED',
+          })
+          triggerNotice('AI response failed verification and was not displayed.')
+          return
+        }
+
+        // Never substitute an unrelated problem!
+        setSelectedProblem(null)
+        setUnsupportedInfo({
+          ...res,
+          aiError: aiRes?.error || null,
+          aiCode: aiRes?.code || null,
+          isAmbiguous: !!aiRes?.ambiguous,
+        })
+        triggerNotice(
+          aiRes?.ambiguous
+            ? 'Clarification needed: your question is ambiguous or missing details.'
+            : aiRes?.code === 'AI_NOT_CONFIGURED'
+              ? 'This custom question requires the Gemini AI backend (GEMINI_API_KEY not set).'
+              : aiRes?.code === 'AI_MODEL_CAPACITY'
+                ? 'AI model is temporarily at capacity (HTTP 503). Please try again shortly.'
+                : aiRes?.code === 'AI_QUOTA_EXCEEDED'
+                  ? 'AI service quota or rate limit reached (HTTP 429). Please wait before retrying.'
+                  : (aiRes?.error || 'This custom question is outside the automated solver scope.')
+        )
         setTimeout(() => {
           solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
         }, 100)
-        return
+      } finally {
+        setIsGenerating(false)
       }
-
-      // Never substitute an unrelated problem!
-      setSelectedProblem(null)
-      setUnsupportedInfo(res)
-      triggerNotice('This specific custom question is currently outside the verified solver capabilities.')
-      setTimeout(() => {
-        solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      }, 100)
     } else {
       triggerNotice('Please enter a problem description or choose an example.')
     }
+  }
+
+  const handleGenerateSolution = async () => {
+    await solveQueryText(problemQuery)
   }
 
   // 4. Example Problem Button
@@ -1357,10 +1419,17 @@ export default function AutomataSolver() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <button
             onClick={handleGenerateSolution}
+            disabled={isGenerating}
             className="btn btn-primary"
-            style={{ padding: '10px 22px', fontSize: '0.9rem', fontWeight: 800 }}
+            style={{
+              padding: '10px 22px',
+              fontSize: '0.9rem',
+              fontWeight: 800,
+              opacity: isGenerating ? 0.75 : 1,
+              cursor: isGenerating ? 'wait' : 'pointer',
+            }}
           >
-            ⚡ Generate Solution
+            {isGenerating ? '⏳ Generating Solution...' : '⚡ Generate Solution'}
           </button>
           <button
             onClick={handleExampleProblem}
@@ -1493,10 +1562,11 @@ export default function AutomataSolver() {
                 </span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
-                {(() => {
+                {currentTopicProblems.length > 0 && (() => {
                   const idx = currentTopicProblems.findIndex(p => p.id === selectedProblem.id)
-                  const prev = currentTopicProblems[(idx - 1 + currentTopicProblems.length) % currentTopicProblems.length]
-                  const next = currentTopicProblems[(idx + 1) % currentTopicProblems.length]
+                  const safeIdx = idx >= 0 ? idx : 0
+                  const prev = currentTopicProblems[(safeIdx - 1 + currentTopicProblems.length) % currentTopicProblems.length]
+                  const next = currentTopicProblems[(safeIdx + 1) % currentTopicProblems.length]
                   return (
                     <>
                       <button
@@ -1567,6 +1637,17 @@ export default function AutomataSolver() {
               <strong>Notice:</strong> {unsupportedInfo.reason} {unsupportedInfo.clarificationPrompt || 'To maintain 100% mathematical accuracy, the system only generates solutions for verified question classes and does not fabricate hypothetical answers.'}
             </p>
 
+            {unsupportedInfo.aiError && (
+              <div style={{
+                background: unsupportedInfo.isAmbiguous ? C.amberL : C.redL,
+                border: `1px solid ${unsupportedInfo.isAmbiguous ? C.amberB : C.redB}`,
+                color: unsupportedInfo.isAmbiguous ? '#78350f' : C.red,
+                borderRadius: 10, padding: '12px 16px', marginBottom: 16, fontSize: '0.88rem', lineHeight: 1.5,
+              }}>
+                <strong>{unsupportedInfo.isAmbiguous ? 'Clarification Needed:' : 'AI Solver Status:'}</strong> {unsupportedInfo.aiError}
+              </div>
+            )}
+
             <div style={{
               background: '#eff6ff', borderRadius: 10, padding: '18px 22px',
               border: `1px solid ${C.royalB}`, marginBottom: 24,
@@ -1576,17 +1657,13 @@ export default function AutomataSolver() {
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {unsupportedInfo.supportedPatterns?.map((pat, idx) => {
-                  const cleanedText = pat.includes(':') ? pat.split(':')[1].replace(/["']/g, '').trim() : pat
+                  const cleanedText = pat.includes(':') ? pat.slice(pat.indexOf(':') + 1).replace(/^[\s"']+|[\s"']+$/g, '').trim() : pat
                   return (
                     <div
                       key={idx}
                       onClick={() => {
                         setProblemQuery(cleanedText)
-                        setUnsupportedInfo(null)
-                        const res = solveCustomOrBankQuestion(cleanedText, activeTopic)
-                        if (res.status === 'synthesized' || res.status === 'bank_match') {
-                          setSelectedProblem(res.problem)
-                        }
+                        solveQueryText(cleanedText)
                       }}
                       style={{
                         padding: '8px 12px', background: '#ffffff', borderRadius: 8,

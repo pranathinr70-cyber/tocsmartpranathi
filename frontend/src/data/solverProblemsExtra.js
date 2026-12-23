@@ -482,7 +482,7 @@ export const EXTRA_PROBLEMS = {
         ],
         acceptedStrings: [
           {str:'a',trace:'Odd a\'s branch accepts ✓'},{str:'aa',trace:'Even b\'s (zero b) branch accepts ✓'},
-          {str:'b',trace:'Odd a (0) no, even b (1) no ✗'},{str:'bb',trace:'Even b\'s branch accepts ✓'},
+          {str:'ab',trace:'Odd a\'s (1 a) branch accepts ✓'},{str:'bb',trace:'Even b\'s (2 b) branch accepts ✓'},
         ],
         rejectedStrings: [
           {str:'b',trace:'1 b and 0 a ✗'},{str:'aab',trace:'2 a\'s and 1 b ✗'},
@@ -700,7 +700,7 @@ export const EXTRA_PROBLEMS = {
       solution: {
         type: 'automaton', label: 'ε-NFA',
         states: ['q0','q1','q2','q3','q4'], alphabet: ['0','1'],
-        startState: 'q0', finalStates: ['q0','q2','q4'], trapStates: [],
+        startState: 'q0', finalStates: ['q0','q1','q3'], trapStates: [],
         transitions: [
           {from:'q0',to:'q1',symbol:'ε'},{from:'q0',to:'q3',symbol:'ε'},
           {from:'q1',to:'q2',symbol:'0'},{from:'q2',to:'q1',symbol:'1'},
@@ -719,13 +719,13 @@ export const EXTRA_PROBLEMS = {
           'Empty string is accepted in q0.',
         ],
         acceptedStrings: [
-          {str:'ε',trace:'q0 ✓'},{str:'01',trace:'q0→ε q1→⁰ q2 ✓'},
-          {str:'10',trace:'q0→ε q3→¹ q4 ✓'},{str:'0101',trace:'Two 01 cycles ✓'},
+          {str:'ε',trace:'q0 ✓'},{str:'01',trace:'q0→ε q1→⁰ q2→¹ q1 ✓'},
+          {str:'10',trace:'q0→ε q3→¹ q4→⁰ q3 ✓'},{str:'0101',trace:'Two 01 cycles ending in q1 ✓'},
         ],
         rejectedStrings: [
-          {str:'0',trace:'Odd length ✗'},{str:'0110',trace:'Cross-branch mixing ✗'},
+          {str:'0',trace:'q0→ε q1→⁰ q2 (not final) ✗'},{str:'0110',trace:'Cross-branch mixing ✗'},
         ],
-        formalDef: { Q:'{q0,q1,q2,q3,q4}',Sigma:'{0,1}',q0:'q0',F:'{q0,q2,q4}',
+        formalDef: { Q:'{q0,q1,q2,q3,q4}',Sigma:'{0,1}',q0:'q0',F:'{q0,q1,q3}',
           delta:[['q0','ε','{q1,q3}'],['q1','0','{q2}'],['q2','1','{q1}'],['q3','1','{q4}'],['q4','0','{q3}']] },
         keyTakeaway: 'Non-interfering parallel cycles united by a start ε-fork.',
       },

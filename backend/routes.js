@@ -3,6 +3,12 @@
 
 import { Router } from 'express'
 import { getDb } from './db.js'
+import {
+  buildAISystemInstruction,
+  buildAIUserPrompt,
+  callGeminiWithRetry,
+  validateAndNormalizeAISolution,
+} from './aiValidator.js'
 
 const router = Router()
 
@@ -487,107 +493,129 @@ router.get('/stats', (req, res) => {
 
 // ── AI Solver (Optional Gemini API Fallback) ────────────────────────────────
 
+// Short-lived failure cache to avoid wasting upstream API calls on identical failing queries
+const recentAIFailures = new Map()
+const FAILURE_COOLDOWN_MS = 15000
+
 router.post('/ai-solve', async (req, res) => {
   const apiKey = process.env.GEMINI_API_KEY?.trim()
   if (!apiKey) {
-    return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server' })
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server',
+      code: 'AI_NOT_CONFIGURED',
+    })
   }
 
   const { query, topicId = 'dfa', topicLabel = 'DFA Problems' } = req.body || {}
   if (!query || !query.trim()) {
-    return res.status(400).json({ error: 'Missing required field: query' })
+    return res.status(400).json({ error: 'Missing required field: query', code: 'EMPTY_QUERY' })
   }
 
-  const prompt = `You are a Theory of Computation professor. Solve this ${topicLabel} problem accurately and return ONLY valid JSON (no markdown fences) matching this schema:
-{
-  "title": "short title",
-  "solution": {
-    "type": "automaton",
-    "label": "${topicLabel}",
-    "states": ["q0", "q1"],
-    "alphabet": ["0", "1"],
-    "startState": "q0",
-    "finalStates": ["q1"],
-    "trapStates": [],
-    "transitions": [{"from": "q0", "to": "q1", "symbol": "1"}],
-    "explanation": ["step 1", "step 2"],
-    "formalDef": {
-      "Q": "{q0, q1}",
-      "Sigma": "{0, 1}",
-      "q0": "q0",
-      "F": "{q1}",
-      "delta": [["q0", "1", "q1"]]
-    },
-    "acceptedStrings": [{"str": "11", "trace": "q0 -> q1 -> q1 ✓"}],
-    "rejectedStrings": [{"str": "0", "trace": "q0 -> q0 ✗"}],
-    "keyTakeaway": "concise summary"
+  const cleanQuery = query.trim()
+  const cacheKey = `${topicId}::${cleanQuery}`
+  const cachedFail = recentAIFailures.get(cacheKey)
+  if (cachedFail && Date.now() - cachedFail.ts < FAILURE_COOLDOWN_MS) {
+    const retryAfterSeconds = Math.ceil((FAILURE_COOLDOWN_MS - (Date.now() - cachedFail.ts)) / 1000)
+    return res.status(cachedFail.httpStatus).json({
+      error: cachedFail.userMessage,
+      code: cachedFail.code,
+      retryAfterSeconds,
+      cachedCooldown: true,
+    })
   }
-}
-For non-automaton topics (regex, pumping_lemma), still provide clear states/transitions if applicable or empty arrays for states/transitions and thorough explanation, acceptedStrings, rejectedStrings, and keyTakeaway.
-Problem: ${query.trim()}`
+
+  const systemInstruction = buildAISystemInstruction(topicId, topicLabel)
+  const userPrompt = buildAIUserPrompt(cleanQuery, topicId, topicLabel)
 
   try {
     const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
-    const apiRes = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-      }),
-    })
+    const result = await callGeminiWithRetry(
+      fetch,
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemInstruction }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: userPrompt }],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.1,
+          },
+        }),
+      },
+      { maxRetries: 2, baseDelayMs: 800 }
+    )
 
-    if (!apiRes.ok) {
-      const errText = await apiRes.text()
-      console.error('[AI-Solve] Gemini API error:', apiRes.status, errText)
-      return res.status(502).json({ error: `Gemini API failed (${apiRes.status})` })
+    if (!result.ok) {
+      const info = result.errorInfo
+      console.error(`[AI-Solve] Gemini failed after ${result.attempts} attempt(s):`, info.code, info.detail)
+      if (info.code === 'AI_MODEL_CAPACITY' || info.code === 'AI_QUOTA_EXCEEDED') {
+        recentAIFailures.set(cacheKey, {
+          ts: Date.now(),
+          httpStatus: info.httpStatus,
+          code: info.code,
+          userMessage: info.userMessage,
+        })
+      }
+      return res.status(info.httpStatus).json({
+        error: info.userMessage,
+        code: info.code,
+      })
     }
 
-    const data = await apiRes.json()
+    recentAIFailures.delete(cacheKey)
+    const data = result.data
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    if (!rawText.trim()) {
+      return res.status(502).json({
+        error: 'Gemini API returned an empty response.',
+        code: 'AI_EMPTY_RESPONSE',
+      })
+    }
+
     const cleaned = rawText.replace(/^```json\s*|\s*```$/g, '').trim()
-    const parsed = JSON.parse(cleaned)
+    let parsed
+    try {
+      parsed = JSON.parse(cleaned)
+    } catch (parseErr) {
+      console.error('[AI-Solve] Invalid JSON from Gemini:', parseErr.message)
+      return res.status(502).json({
+        error: 'Gemini API returned malformed JSON.',
+        code: 'AI_MALFORMED_JSON',
+      })
+    }
 
-    const sol = parsed.solution || {}
-    const states = Array.isArray(sol.states) ? sol.states : []
-    const positions = {}
-    const W = Math.max(560, states.length * 140)
-    const pad = 90
-    const gap = states.length > 1 ? (W - 2 * pad) / (states.length - 1) : 0
-    states.forEach((s, i) => {
-      positions[s] = { x: Math.round(pad + i * gap), y: 120, selfLoopDir: 'top' }
-    })
+    const validation = validateAndNormalizeAISolution(parsed, cleanQuery, topicId, topicLabel)
+    if (!validation.valid) {
+      return res.status(422).json({
+        error: validation.reason,
+        code: validation.ambiguous ? 'AI_AMBIGUOUS_QUESTION' : 'AI_VALIDATION_FAILED',
+        ambiguous: !!validation.ambiguous,
+      })
+    }
 
-    res.json({
+    return res.json({
       status: 'ai_generated',
       topicId,
-      problem: {
-        id: `ai_${topicId}_${Date.now()}`,
-        difficulty: 'Custom',
-        title: parsed.title || `${topicLabel}: ${query.trim()}`,
-        question: query.trim(),
-        solution: {
-          ...sol,
-          type: sol.type || 'automaton',
-          label: sol.label || topicLabel,
-          states,
-          alphabet: Array.isArray(sol.alphabet) ? sol.alphabet : ['0', '1'],
-          startState: sol.startState || states[0] || 'q0',
-          finalStates: Array.isArray(sol.finalStates) ? sol.finalStates : [],
-          trapStates: Array.isArray(sol.trapStates) ? sol.trapStates : [],
-          transitions: Array.isArray(sol.transitions) ? sol.transitions : [],
-          layout: sol.layout || { viewBox: `0 0 ${W} 230`, positions },
-          explanation: Array.isArray(sol.explanation) ? sol.explanation : [],
-          acceptedStrings: Array.isArray(sol.acceptedStrings) ? sol.acceptedStrings : [],
-          rejectedStrings: Array.isArray(sol.rejectedStrings) ? sol.rejectedStrings : [],
-          keyTakeaway: sol.keyTakeaway || '',
-        },
-      },
+      problem: validation.problem,
     })
   } catch (err) {
     console.error('[AI-Solve] Failed:', err)
-    res.status(500).json({ error: 'Failed to generate AI solution' })
+    const isTimeout = err?.name === 'TimeoutError' || err?.name === 'AbortError'
+    return res.status(isTimeout ? 504 : 500).json({
+      error: isTimeout ? 'AI solver request timed out.' : 'Failed to generate AI solution.',
+      code: isTimeout ? 'AI_TIMEOUT' : 'AI_INTERNAL_ERROR',
+    })
   }
 })
 
