@@ -22,10 +22,29 @@ function linTrap(mainNames, trapName, W = 580, H = 310, mainY = 120, trapY = 245
 }
 
 function detectAlphabet(text) {
-  const has01 = /0|1/.test(text)
-  const hasAB = /a|b/.test(text)
+  const has01 = /[01]|\b(zero|zeros|one|ones|binary|bit|bits)\b/i.test(text)
+  const hasAB = /\b[ab]+\b|['"][ab]+['"]|\b[ab]'?s\b/i.test(text)
   if (has01 && !hasAB) return ['0', '1']
+  if (!has01 && hasAB) return ['a', 'b']
+  if (has01) return ['0', '1']
   return ['a', 'b']
+}
+
+function normalizeSymbolToken(raw) {
+  const t = (raw || '').toLowerCase().replace(/['"`]/g, '').trim()
+  if (/^(1|1s|1's|one|ones)$/.test(t)) return '1'
+  if (/^(0|0s|0's|zero|zeros)$/.test(t)) return '0'
+  if (/^(a|as|a's)$/.test(t)) return 'a'
+  if (/^(b|bs|b's)$/.test(t)) return 'b'
+  if (t.length === 1 && /[a-z0-9]/.test(t)) return t
+  return null
+}
+
+function parseCountNumber(raw) {
+  const words = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }
+  const t = (raw || '').toLowerCase().trim()
+  if (/^\d+$/.test(t)) return parseInt(t, 10)
+  return words[t] ?? null
 }
 
 // ─── 1. Exact & High-Confidence Bank Matcher ──────────────────────────────────
@@ -83,6 +102,109 @@ export function findExactOrCloseBankProblem(query, activeTopicId = null) {
   }
 
   return bestProblem
+}
+
+function synthesizeSymbolCountDFA(sym, mode, K, alphabet) {
+  // mode: 'atleast' | 'atmost' | 'exactly'
+  const states = []
+  const transitions = []
+  const others = alphabet.filter(s => s !== sym)
+
+  if (mode === 'atleast') {
+    for (let i = 0; i <= K; i++) states.push(`q${i}`)
+    for (let i = 0; i < K; i++) {
+      transitions.push({ from: `q${i}`, to: `q${i + 1}`, symbol: sym })
+      others.forEach(s => transitions.push({ from: `q${i}`, to: `q${i}`, symbol: s }))
+    }
+    alphabet.forEach(s => transitions.push({ from: `q${K}`, to: `q${K}`, symbol: s }))
+
+    const accepted1 = sym.repeat(K)
+    const accepted2 = (others[0] || '') + sym + (others[0] || '') + sym.repeat(Math.max(1, K))
+    const rejected1 = K > 0 ? sym.repeat(K - 1) : ''
+
+    return {
+      type: 'automaton',
+      label: 'DFA',
+      states,
+      alphabet,
+      startState: 'q0',
+      finalStates: [`q${K}`],
+      trapStates: [],
+      transitions,
+      layout: linRow(states, Math.max(520, (K + 1) * 140), 220, 120),
+      explanation: [
+        `State q0 is the start state, representing 0 occurrences of "${sym}" seen so far.`,
+        ...Array.from({ length: K }, (_, i) => `In q${i}, reading "${sym}" increments the count to q${i + 1}; any other symbol (${others.join(', ') || 'none'}) stays in q${i}.`),
+        `State q${K} is the accepting state (at least ${K} "${sym}"s seen). All symbols in q${K} loop back to q${K}.`,
+      ],
+      formalDef: {
+        Q: `{${states.join(', ')}}`,
+        Sigma: `{${alphabet.join(', ')}}`,
+        q0: 'q0',
+        F: `{q${K}}`,
+        delta: transitions.map(t => [t.from, t.symbol, t.to]),
+      },
+      acceptedStrings: [
+        { str: accepted1, trace: `q0 → ... → q${K} ✓` },
+        { str: accepted2, trace: `q0 → ... → q${K} (loops in q${K}) ✓` },
+      ],
+      rejectedStrings: [
+        { str: '', trace: K === 0 ? 'Accepted (0 ≥ 0)' : 'q0 (0 occurrences < ' + K + ') ✗' },
+        ...(K > 0 ? [{ str: rejected1 || (others[0] || ''), trace: `Reaches q${K - 1} (not final) ✗` }] : []),
+      ],
+      keyTakeaway: `Counting "at least ${K}" occurrences of "${sym}" requires ${K + 1} states (q0 through q${K}) with no trap state.`,
+    }
+  }
+
+  // 'atmost' or 'exactly'
+  for (let i = 0; i <= K; i++) states.push(`q${i}`)
+  states.push('trap')
+  for (let i = 0; i < K; i++) {
+    transitions.push({ from: `q${i}`, to: `q${i + 1}`, symbol: sym })
+    others.forEach(s => transitions.push({ from: `q${i}`, to: `q${i}`, symbol: s }))
+  }
+  transitions.push({ from: `q${K}`, to: 'trap', symbol: sym })
+  others.forEach(s => transitions.push({ from: `q${K}`, to: `q${K}`, symbol: s }))
+  alphabet.forEach(s => transitions.push({ from: 'trap', to: 'trap', symbol: s }))
+
+  const finalStates = mode === 'atmost' ? states.slice(0, K + 1) : [`q${K}`]
+  const modeLabel = mode === 'atmost' ? `at most ${K}` : `exactly ${K}`
+
+  return {
+    type: 'automaton',
+    label: 'DFA',
+    states,
+    alphabet,
+    startState: 'q0',
+    finalStates,
+    trapStates: ['trap'],
+    transitions,
+    layout: linTrap(states.slice(0, K + 1), 'trap', Math.max(580, (K + 1) * 140), 310),
+    explanation: [
+      `States q0 through q${K} count the exact number of "${sym}"s seen (0 to ${K}).`,
+      `Other symbols (${others.join(', ') || 'none'}) self-loop without changing the count.`,
+      `Reading "${sym}" in q${K} exceeds ${K}, transitioning permanently to the trap state.`,
+      mode === 'atmost'
+        ? `All states {${finalStates.join(', ')}} are accepting since each represents ≤ ${K} occurrences.`
+        : `Only q${K} is accepting since it represents exactly ${K} occurrences.`,
+    ],
+    formalDef: {
+      Q: `{${states.join(', ')}}`,
+      Sigma: `{${alphabet.join(', ')}}`,
+      q0: 'q0',
+      F: `{${finalStates.join(', ')}}`,
+      delta: transitions.map(t => [t.from, t.symbol, t.to]),
+    },
+    acceptedStrings: [
+      { str: sym.repeat(K), trace: `q0 → ... → q${K} ✓` },
+      ...(mode === 'atmost' ? [{ str: others[0] || '', trace: `q0 (0 ≤ ${K}) ✓` }] : [{ str: (others[0] || '') + sym.repeat(K), trace: `q0 → ... → q${K} ✓` }]),
+    ],
+    rejectedStrings: [
+      { str: sym.repeat(K + 1), trace: `q0 → ... → q${K} → trap ✗` },
+      ...(mode === 'exactly' && K > 0 ? [{ str: sym.repeat(K - 1), trace: `q${K - 1} (only ${K - 1} < ${K}) ✗` }] : []),
+    ],
+    keyTakeaway: `Counting "${modeLabel}" occurrences of "${sym}" requires ${K + 2} states (${K + 1} count states + 1 trap state).`,
+  }
 }
 
 // ─── 2. Topic 1: DFA Synthesizer ──────────────────────────────────────────────
@@ -1304,6 +1426,21 @@ export function solveCustomOrBankQuestion(query, activeTopicId = 'dfa') {
         synthesizedSolution = synthesizeSubstringDFA(subMatch[1], alphabet)
         synthesizedTitle = `DFA: Contains substring "${subMatch[1]}"`
         break
+      }
+      // Check symbol count constraints: "at least 2 ones", "atmost 3 0s", "exactly 2 a's"
+      const countMatch = qLower.match(/(at\s*least|atleast|at\s*most|atmost|exactly|exact)\s+(\d+|zero|one|two|three|four|five|six|seven|eight|nine|ten)\s+(['"`]?[a-z0-9]+'?s?['"`]?)/i)
+      if (countMatch) {
+        const modeRaw = countMatch[1].replace(/\s+/g, '').toLowerCase()
+        const mode = modeRaw.startsWith('atleast') ? 'atleast' : modeRaw.startsWith('atmost') ? 'atmost' : 'exactly'
+        const K = parseCountNumber(countMatch[2])
+        const sym = normalizeSymbolToken(countMatch[3])
+        if (K !== null && K >= 0 && K <= 8 && sym) {
+          const effAlpha = (sym === '0' || sym === '1') ? ['0', '1'] : alphabet
+          synthesizedSolution = synthesizeSymbolCountDFA(sym, mode, K, effAlpha)
+          const label = mode === 'atleast' ? `At least ${K}` : mode === 'atmost' ? `At most ${K}` : `Exactly ${K}`
+          synthesizedTitle = `DFA: ${label} "${sym}"s`
+          break
+        }
       }
       // Check parity
       const parMatch = qLower.match(/(even|odd)\s+number\s+of\s+([a-b0-1])/i)

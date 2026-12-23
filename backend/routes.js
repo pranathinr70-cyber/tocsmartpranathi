@@ -485,6 +485,112 @@ router.get('/stats', (req, res) => {
   }
 })
 
+// ── AI Solver (Optional Gemini API Fallback) ────────────────────────────────
+
+router.post('/ai-solve', async (req, res) => {
+  const apiKey = process.env.GEMINI_API_KEY?.trim()
+  if (!apiKey) {
+    return res.status(503).json({ error: 'GEMINI_API_KEY is not configured on the server' })
+  }
+
+  const { query, topicId = 'dfa', topicLabel = 'DFA Problems' } = req.body || {}
+  if (!query || !query.trim()) {
+    return res.status(400).json({ error: 'Missing required field: query' })
+  }
+
+  const prompt = `You are a Theory of Computation professor. Solve this ${topicLabel} problem accurately and return ONLY valid JSON (no markdown fences) matching this schema:
+{
+  "title": "short title",
+  "solution": {
+    "type": "automaton",
+    "label": "${topicLabel}",
+    "states": ["q0", "q1"],
+    "alphabet": ["0", "1"],
+    "startState": "q0",
+    "finalStates": ["q1"],
+    "trapStates": [],
+    "transitions": [{"from": "q0", "to": "q1", "symbol": "1"}],
+    "explanation": ["step 1", "step 2"],
+    "formalDef": {
+      "Q": "{q0, q1}",
+      "Sigma": "{0, 1}",
+      "q0": "q0",
+      "F": "{q1}",
+      "delta": [["q0", "1", "q1"]]
+    },
+    "acceptedStrings": [{"str": "11", "trace": "q0 -> q1 -> q1 ✓"}],
+    "rejectedStrings": [{"str": "0", "trace": "q0 -> q0 ✗"}],
+    "keyTakeaway": "concise summary"
+  }
+}
+For non-automaton topics (regex, pumping_lemma), still provide clear states/transitions if applicable or empty arrays for states/transitions and thorough explanation, acceptedStrings, rejectedStrings, and keyTakeaway.
+Problem: ${query.trim()}`
+
+  try {
+    const model = process.env.GEMINI_MODEL || 'gemini-2.0-flash'
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`
+    const apiRes = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
+      }),
+    })
+
+    if (!apiRes.ok) {
+      const errText = await apiRes.text()
+      console.error('[AI-Solve] Gemini API error:', apiRes.status, errText)
+      return res.status(502).json({ error: `Gemini API failed (${apiRes.status})` })
+    }
+
+    const data = await apiRes.json()
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+    const cleaned = rawText.replace(/^```json\s*|\s*```$/g, '').trim()
+    const parsed = JSON.parse(cleaned)
+
+    const sol = parsed.solution || {}
+    const states = Array.isArray(sol.states) ? sol.states : []
+    const positions = {}
+    const W = Math.max(560, states.length * 140)
+    const pad = 90
+    const gap = states.length > 1 ? (W - 2 * pad) / (states.length - 1) : 0
+    states.forEach((s, i) => {
+      positions[s] = { x: Math.round(pad + i * gap), y: 120, selfLoopDir: 'top' }
+    })
+
+    res.json({
+      status: 'ai_generated',
+      topicId,
+      problem: {
+        id: `ai_${topicId}_${Date.now()}`,
+        difficulty: 'Custom',
+        title: parsed.title || `${topicLabel}: ${query.trim()}`,
+        question: query.trim(),
+        solution: {
+          ...sol,
+          type: sol.type || 'automaton',
+          label: sol.label || topicLabel,
+          states,
+          alphabet: Array.isArray(sol.alphabet) ? sol.alphabet : ['0', '1'],
+          startState: sol.startState || states[0] || 'q0',
+          finalStates: Array.isArray(sol.finalStates) ? sol.finalStates : [],
+          trapStates: Array.isArray(sol.trapStates) ? sol.trapStates : [],
+          transitions: Array.isArray(sol.transitions) ? sol.transitions : [],
+          layout: sol.layout || { viewBox: `0 0 ${W} 230`, positions },
+          explanation: Array.isArray(sol.explanation) ? sol.explanation : [],
+          acceptedStrings: Array.isArray(sol.acceptedStrings) ? sol.acceptedStrings : [],
+          rejectedStrings: Array.isArray(sol.rejectedStrings) ? sol.rejectedStrings : [],
+          keyTakeaway: sol.keyTakeaway || '',
+        },
+      },
+    })
+  } catch (err) {
+    console.error('[AI-Solve] Failed:', err)
+    res.status(500).json({ error: 'Failed to generate AI solution' })
+  }
+})
+
 // ── Health Check ────────────────────────────────────────────────────────────
 
 router.get('/health', (req, res) => {

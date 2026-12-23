@@ -145,6 +145,24 @@ export async function fetchSession() {
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
+// AI SOLVER (OPTIONAL GEMINI FALLBACK)
+// ══════════════════════════════════════════════════════════════════════════════
+
+export async function solveWithAIAPI(query, topicId, topicLabel) {
+  try {
+    const res = await fetch(`${API_BASE}/ai-solve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, topicId, topicLabel }),
+    })
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 // HEALTH CHECK
 // ══════════════════════════════════════════════════════════════════════════════
 

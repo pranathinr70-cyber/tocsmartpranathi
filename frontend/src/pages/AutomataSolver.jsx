@@ -7,6 +7,7 @@ import {
   searchSolverProblems,
 } from '../data/solverProblems'
 import { solveCustomOrBankQuestion } from '../utils/customProblemSolver'
+import { solveWithAIAPI } from '../api'
 
 // ─── Design Tokens & Theme ───────────────────────────────────────────────────
 const C = {
@@ -1126,7 +1127,7 @@ export default function AutomataSolver() {
   }
 
   // 3. Generate Solution Button / Enter Key
-  const handleGenerateSolution = () => {
+  const handleGenerateSolution = async () => {
     if (!problemQuery.trim()) {
       triggerNotice('Please enter a problem description or choose an example.')
       return
@@ -1147,6 +1148,18 @@ export default function AutomataSolver() {
         solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
       }, 100)
     } else if (res.status === 'unsupported') {
+      // Try optional Gemini AI backend fallback if configured
+      const aiRes = await solveWithAIAPI(problemQuery, activeTopic, activeTopicMeta?.label || activeTopic)
+      if (aiRes?.problem) {
+        setUnsupportedInfo(null)
+        setSelectedProblem(aiRes.problem)
+        triggerNotice('Generated AI-assisted solution via Gemini API.')
+        setTimeout(() => {
+          solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }, 100)
+        return
+      }
+
       // Never substitute an unrelated problem!
       setSelectedProblem(null)
       setUnsupportedInfo(res)
